@@ -1,0 +1,763 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:intl/intl.dart';
+import 'package:permission_handler/permission_handler.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+// ===========================================================================
+// 1. MODEL
+// ===========================================================================
+
+class DiaryEntry {
+  DiaryEntry({
+    required this.imagePath,
+    required this.caption,
+    required this.latitude,
+    required this.longitude,
+    required this.accuracy,
+    required this.timestamp,
+  });
+
+  final String imagePath;
+  final String caption;
+  final double latitude;
+  final double longitude;
+  final double accuracy;
+  final DateTime timestamp;
+
+  Map<String, dynamic> toJson() => {
+        'imagePath': imagePath,
+        'caption': caption,
+        'latitude': latitude,
+        'longitude': longitude,
+        'accuracy': accuracy,
+        'timestamp': timestamp.toIso8601String(),
+      };
+
+  factory DiaryEntry.fromJson(Map<String, dynamic> json) => DiaryEntry(
+        imagePath: json['imagePath'] as String,
+        caption: json['caption'] as String,
+        latitude: (json['latitude'] as num).toDouble(),
+        longitude: (json['longitude'] as num).toDouble(),
+        accuracy: (json['accuracy'] as num).toDouble(),
+        timestamp: DateTime.parse(json['timestamp'] as String),
+      );
+}
+
+// ===========================================================================
+// 2. THEME + SHARED UI
+// ===========================================================================
+
+const Color _bg = Color(0xFF0A0613);
+const Color _violet = Color(0xFF8B5CF6);
+const Color _pink = Color(0xFFFF4D8D);
+const Color _lime = Color(0xFFC6FF3D);
+const Color _cyan = Color(0xFF22D3EE);
+const String _storageKey = 'narxoz_diary_entries_v1';
+
+void main() {
+  runApp(const NarxozPhotoDiaryApp());
+}
+
+class NarxozPhotoDiaryApp extends StatelessWidget {
+  const NarxozPhotoDiaryApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      title: 'Narxoz Photo Journal',
+      theme: ThemeData(
+        useMaterial3: true,
+        brightness: Brightness.dark,
+        scaffoldBackgroundColor: _bg,
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: _violet,
+          brightness: Brightness.dark,
+        ),
+      ),
+      home: const PhotoDiaryScreen(),
+    );
+  }
+}
+
+class AuroraBackground extends StatelessWidget {
+  const AuroraBackground({super.key, required this.child});
+  final Widget child;
+
+  Widget _orb(Color c, double size,
+      {double? top, double? left, double? right, double? bottom}) {
+    return Positioned(
+      top: top,
+      left: left,
+      right: right,
+      bottom: bottom,
+      child: Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          gradient: RadialGradient(
+            colors: [c.withOpacity(0.45), c.withOpacity(0)],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      color: _bg,
+      child: Stack(
+        children: [
+          _orb(_violet, 420, top: -140, left: -120),
+          _orb(_pink, 360, top: 220, right: -160),
+          _orb(_cyan, 380, bottom: -160, left: -100),
+          child,
+        ],
+      ),
+    );
+  }
+}
+
+class Glass extends StatelessWidget {
+  const Glass({
+    super.key,
+    required this.child,
+    this.padding = const EdgeInsets.all(16),
+    this.radius = 28,
+    this.borderColor,
+  });
+
+  final Widget child;
+  final EdgeInsets padding;
+  final double radius;
+  final Color? borderColor;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(radius),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Colors.white.withOpacity(0.10),
+            Colors.white.withOpacity(0.03),
+          ],
+        ),
+        border: Border.all(
+          color: borderColor ?? Colors.white.withOpacity(0.14),
+        ),
+      ),
+      child: child,
+    );
+  }
+}
+
+class NeonButton extends StatelessWidget {
+  const NeonButton({
+    super.key,
+    required this.label,
+    required this.onPressed,
+    this.icon,
+    this.colors = const [_violet, _pink],
+    this.height = 52,
+  });
+
+  final String label;
+  final VoidCallback? onPressed;
+  final IconData? icon;
+  final List<Color> colors;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = onPressed != null;
+    return Opacity(
+      opacity: enabled ? 1 : 0.4,
+      child: Container(
+        height: height,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(18),
+          gradient: LinearGradient(colors: colors),
+          boxShadow: [
+            BoxShadow(
+              color: colors.last.withOpacity(0.40),
+              blurRadius: 20,
+              offset: const Offset(0, 6),
+            ),
+          ],
+        ),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(18),
+            onTap: onPressed,
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (icon != null) ...[
+                      Icon(icon, color: Colors.white, size: 20),
+                      const SizedBox(width: 8),
+                    ],
+                    Flexible(
+                      child: Text(
+                        label,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.4,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ===========================================================================
+// 3. MAIN DIARY SCREEN
+// ===========================================================================
+
+class PhotoDiaryScreen extends StatefulWidget {
+  const PhotoDiaryScreen({super.key});
+
+  @override
+  State<PhotoDiaryScreen> createState() => _PhotoDiaryScreenState();
+}
+
+class _PhotoDiaryScreenState extends State<PhotoDiaryScreen> {
+  final ImagePicker _picker = ImagePicker();
+  final TextEditingController _captionCtrl = TextEditingController();
+
+  File? _selectedImage;
+  Position? _currentPosition;
+  DateTime? _capturedAt;
+  bool _isLocating = false;
+
+  List<DiaryEntry> _entries = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadEntries();
+  }
+
+  @override
+  void dispose() {
+    _captionCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadEntries() async {
+    final prefs = await SharedPreferences.getInstance();
+    final rawList = prefs.getStringList(_storageKey) ?? [];
+    final loaded = rawList
+        .map((item) =>
+            DiaryEntry.fromJson(jsonDecode(item) as Map<String, dynamic>))
+        .where((e) => File(e.imagePath).existsSync())
+        .toList();
+    if (!mounted) return;
+    setState(() => _entries = loaded);
+  }
+
+  Future<void> _persistEntries() async {
+    final prefs = await SharedPreferences.getInstance();
+    final rawList = _entries.map((e) => jsonEncode(e.toJson())).toList();
+    await prefs.setStringList(_storageKey, rawList);
+  }
+
+  void _showSnack(String message, {Color bg = _pink, SnackBarAction? action}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          backgroundColor: bg,
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          content: Text(
+            message,
+            style: const TextStyle(
+                color: Colors.white, fontWeight: FontWeight.w700),
+          ),
+          action: action,
+        ),
+      );
+  }
+
+  Future<void> _pickMedia(ImageSource source) async {
+    try {
+      final XFile? picked = await _picker.pickImage(
+        source: source,
+        imageQuality: 80,
+        maxWidth: 1080,
+      );
+      if (picked == null) return;
+
+      setState(() {
+        _selectedImage = File(picked.path);
+        _capturedAt = DateTime.now();
+      });
+
+      await _fetchLocation();
+    } catch (e) {
+      _showSnack('Media error: $e', bg: Colors.red);
+    }
+  }
+
+  Future<void> _fetchLocation() async {
+    setState(() => _isLocating = true);
+
+    try {
+      final bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) {
+        setState(() => _isLocating = false);
+        if (!mounted) return;
+        showDialog(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            backgroundColor: const Color(0xFF161026),
+            title: const Text('Location Services Disabled'),
+            content: const Text(
+              'Please enable device GPS to attach coordinates to your photo.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  Geolocator.openLocationSettings();
+                },
+                child: const Text('Open Settings'),
+              ),
+            ],
+          ),
+        );
+        return;
+      }
+
+      LocationPermission permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+        if (permission == LocationPermission.denied) {
+          setState(() => _isLocating = false);
+          _showSnack('Location permission denied.', bg: Colors.red);
+          return;
+        }
+      }
+
+      if (permission == LocationPermission.deniedForever) {
+        setState(() => _isLocating = false);
+        _showSnack(
+          'Location permanently denied. Open app settings.',
+          bg: Colors.red,
+          action: SnackBarAction(
+            label: 'Settings',
+            textColor: _lime,
+            onPressed: () => openAppSettings(),
+          ),
+        );
+        return;
+      }
+
+      final Position pos = await Geolocator.getCurrentPosition(
+        desiredAccuracy: LocationAccuracy.high,
+      );
+
+      setState(() {
+        _currentPosition = pos;
+        _capturedAt ??= DateTime.now();
+        _isLocating = false;
+      });
+    } catch (e) {
+      setState(() => _isLocating = false);
+      _showSnack('Failed to get location: $e', bg: Colors.red);
+    }
+  }
+
+  Future<void> _saveEntry() async {
+    if (_selectedImage == null) {
+      _showSnack('Please take or pick a photo first.');
+      return;
+    }
+    if (_currentPosition == null) {
+      _showSnack('Please fetch GPS coordinates first.');
+      return;
+    }
+    final caption = _captionCtrl.text.trim();
+    if (caption.isEmpty) {
+      _showSnack('Enter a caption for this moment.');
+      return;
+    }
+
+    setState(() {
+      _entries.insert(
+        0,
+        DiaryEntry(
+          imagePath: _selectedImage!.path,
+          caption: caption,
+          latitude: _currentPosition!.latitude,
+          longitude: _currentPosition!.longitude,
+          accuracy: _currentPosition!.accuracy,
+          timestamp: _capturedAt ?? DateTime.now(),
+        ),
+      );
+      _selectedImage = null;
+      _currentPosition = null;
+      _capturedAt = null;
+      _captionCtrl.clear();
+    });
+
+    await _persistEntries();
+    _showSnack('Saved to Narxoz Photo Journal!', bg: const Color(0xFF10B981));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final formattedTime = _capturedAt != null
+        ? DateFormat('yyyy-MM-dd HH:mm:ss').format(_capturedAt!)
+        : '--';
+
+    return Scaffold(
+      extendBodyBehindAppBar: true,
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        centerTitle: true,
+        title: ShaderMask(
+          shaderCallback: (r) => const LinearGradient(
+            colors: [Colors.white, _cyan],
+          ).createShader(r),
+          child: const Text(
+            '📸 NARXOZ PHOTO JOURNAL',
+            style: TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.w900,
+              letterSpacing: 1.5,
+              color: Colors.white,
+            ),
+          ),
+        ),
+      ),
+      body: AuroraBackground(
+        child: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Glass(
+                  padding: const EdgeInsets.all(16),
+                  radius: 28,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(20),
+                        child: Container(
+                          height: 210,
+                          color: Colors.white.withOpacity(0.06),
+                          child: _selectedImage != null
+                              ? Image.file(
+                                  _selectedImage!,
+                                  fit: BoxFit.cover,
+                                  width: double.infinity,
+                                )
+                              : Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Icon(
+                                      Icons.camera_alt_outlined,
+                                      size: 52,
+                                      color: _cyan.withOpacity(0.8),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    Text(
+                                      'No photo captured yet',
+                                      style: TextStyle(
+                                        color: Colors.white.withOpacity(0.6),
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      _TelemetryRow(
+                        icon: Icons.location_on_rounded,
+                        color: _pink,
+                        label: 'Latitude',
+                        value: _currentPosition != null
+                            ? _currentPosition!.latitude.toStringAsFixed(6)
+                            : '--',
+                      ),
+                      _TelemetryRow(
+                        icon: Icons.explore_rounded,
+                        color: _cyan,
+                        label: 'Longitude',
+                        value: _currentPosition != null
+                            ? _currentPosition!.longitude.toStringAsFixed(6)
+                            : '--',
+                      ),
+                      _TelemetryRow(
+                        icon: Icons.gps_fixed_rounded,
+                        color: _lime,
+                        label: 'Accuracy',
+                        value: _currentPosition != null
+                            ? '± ${_currentPosition!.accuracy.toStringAsFixed(1)} m'
+                            : '--',
+                      ),
+                      _TelemetryRow(
+                        icon: Icons.access_time_rounded,
+                        color: _violet,
+                        label: 'Timestamp',
+                        value: formattedTime,
+                      ),
+                      const SizedBox(height: 16),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: NeonButton(
+                              label: 'Take Photo',
+                              icon: Icons.camera_alt_rounded,
+                              colors: const [_violet, _pink],
+                              onPressed: () => _pickMedia(ImageSource.camera),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: NeonButton(
+                              label: 'Pick Gallery',
+                              icon: Icons.photo_library_rounded,
+                              colors: const [_cyan, _violet],
+                              onPressed: () => _pickMedia(ImageSource.gallery),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      _isLocating
+                          ? const SizedBox(
+                              height: 52,
+                              child: Center(
+                                child: CircularProgressIndicator(color: _cyan),
+                              ),
+                            )
+                          : NeonButton(
+                              label: 'Fetch Current GPS Location',
+                              icon: Icons.my_location_rounded,
+                              colors: const [
+                                Color(0xFF0EA5E9),
+                                Color(0xFF10B981)
+                              ],
+                              onPressed: _fetchLocation,
+                            ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Glass(
+                  padding: const EdgeInsets.all(16),
+                  radius: 28,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      TextField(
+                        controller: _captionCtrl,
+                        decoration: InputDecoration(
+                          labelText: 'Caption',
+                          hintText: 'Campus Quad at Narxoz',
+                          prefixIcon: const Icon(Icons.edit_note_rounded),
+                          filled: true,
+                          fillColor: Colors.white.withOpacity(0.06),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(18),
+                            borderSide: BorderSide.none,
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(18),
+                            borderSide:
+                                const BorderSide(color: _cyan, width: 1.5),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      NeonButton(
+                        label: 'SAVE ENTRY TO DIARY',
+                        icon: Icons.bookmark_add_rounded,
+                        colors: const [_pink, _violet],
+                        onPressed: _saveEntry,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 22),
+                Row(
+                  children: [
+                    const Text(
+                      '📜 Diary Entries',
+                      style:
+                          TextStyle(fontSize: 20, fontWeight: FontWeight.w900),
+                    ),
+                    const Spacer(),
+                    Text(
+                      '${_entries.length} saved',
+                      style: const TextStyle(
+                        color: _lime,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                if (_entries.isEmpty)
+                  Glass(
+                    padding: const EdgeInsets.all(24),
+                    radius: 24,
+                    child: Center(
+                      child: Text(
+                        'No entries yet. Capture a moment above!',
+                        style: TextStyle(color: Colors.white.withOpacity(0.6)),
+                      ),
+                    ),
+                  )
+                else
+                  ListView.separated(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    itemCount: _entries.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 12),
+                    itemBuilder: (context, index) {
+                      final entry = _entries[index];
+                      final timeStr =
+                          DateFormat('yyyy-MM-dd HH:mm').format(entry.timestamp);
+                      return Glass(
+                        padding: const EdgeInsets.all(12),
+                        radius: 22,
+                        borderColor: _cyan.withOpacity(0.3),
+                        child: Row(
+                          children: [
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(14),
+                              child: Image.file(
+                                File(entry.imagePath),
+                                width: 72,
+                                height: 72,
+                                fit: BoxFit.cover,
+                              ),
+                            ),
+                            const SizedBox(width: 14),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    entry.caption,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    '${entry.latitude.toStringAsFixed(4)}° N, '
+                                    '${entry.longitude.toStringAsFixed(4)}° E '
+                                    '(±${entry.accuracy.toStringAsFixed(0)}m)',
+                                    style: const TextStyle(
+                                      color: _cyan,
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    timeStr,
+                                    style: TextStyle(
+                                      color: Colors.white.withOpacity(0.55),
+                                      fontSize: 11.5,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TelemetryRow extends StatelessWidget {
+  const _TelemetryRow({
+    required this.icon,
+    required this.color,
+    required this.label,
+    required this.value,
+  });
+
+  final IconData icon;
+  final Color color;
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          Icon(icon, size: 18, color: color),
+          const SizedBox(width: 8),
+          Text(
+            '$label:',
+            style: TextStyle(
+              color: Colors.white.withOpacity(0.7),
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const Spacer(),
+          Text(
+            value,
+            style: const TextStyle(
+              fontWeight: FontWeight.w800,
+              fontFamily: 'monospace',
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
